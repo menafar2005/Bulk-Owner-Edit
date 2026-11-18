@@ -1,0 +1,95 @@
+export const EMPTY = '00000000-0000-0000-0000-000000000000';
+export const validId = id => typeof id === 'string' && /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(id) && id !== EMPTY;
+// Only inspect tokens received directly from the authenticated Marketplace
+// exchange. This is not JWT verification and must not accept browser tokens.
+export function tenantFromExchangedToken(token) {
+  try {
+    const part=token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+    const bytes=Uint8Array.from(atob(part.padEnd(Math.ceil(part.length/4)*4,'=')),c=>c.charCodeAt(0));
+    const tenant=JSON.parse(new TextDecoder().decode(bytes)).biz_domain_id;
+    return validId(tenant)?tenant.toLowerCase():null;
+  } catch { return null; }
+}
+export function fail(message, status = 400, code = 'INVALID_INPUT') { return Object.assign(new Error(message), {status, code}); }
+export function validateContext(context) {
+  if (context?.target !== 'extension' || context.entityType !== 'deal' || ![1,2].includes(context.location)
+    || !Array.isArray(context.entityIds) || !context.entityIds.length || context.entityIds.length > 500 || !context.entityIds.every(validId))
+    throw fail('اپ را از منوی معاملات انتخاب‌شده در دیدار باز کنید. حداکثر ۵۰۰ معامله در هر اجرا.', 403, 'INVALID_CONTEXT');
+  return {...context, entityIds: [...new Set(context.entityIds.map(id => id.toLowerCase()))]};
+}
+export function usersList(rows) {
+  if (!Array.isArray(rows)) throw fail('فهرست کاربران معتبر نیست.', 502);
+  return rows.filter(r => !r.IsDisabled && r.IsActive !== false).map(r => ({id: validId(r.UserId) ? r.UserId : r.Id,
+    label: r.DisplayName || [r.FirstName,r.LastName].filter(Boolean).join(' ') || r.UserName})).filter(r => validId(r.id));
+}
+export function typesList(rows) {
+  if (!Array.isArray(rows)) throw fail('فهرست نوع فعالیت معتبر نیست.', 502);
+  return rows.filter(r => !r.IsDisabled && r.ShowInAddTask !== false && validId(r.Id)).map(r => ({id:r.Id,label:r.Title || r.Name || r.Id}));
+}
+export function validateInput(kind, input, catalog, offered = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw fail('فرم معتبر نیست.');
+  const allowed = kind === 'edit' ? ['ownerId','personId','companyId'] : ['title','activityTypeId','ownerId','dueDate','note'];
+  if (Object.keys(input).some(k => !allowed.includes(k))) throw fail('فرم شامل فیلد ناشناخته است.');
+  const out = {};
+  if (input.ownerId) {
+    if (!catalog.users.some(r => r.id === input.ownerId)) throw fail('مسئول را از کاربران همین کسب‌وکار انتخاب کنید.');
+    out.ownerId = input.ownerId;
+  }
+  if (kind === 'edit') {
+    for (const k of ['personId','companyId']) if (input[k]) {
+      if (!validId(input[k]) || offered[input[k].toLowerCase()] !== (k === 'personId' ? 'person' : 'company')) throw fail('شخص یا شرکت را از نتیجهٔ جستجو انتخاب کنید.');
+      out[k] = input[k];
+    }
+    if (!Object.keys(out).length) throw fail('حداقل یک تغییر انتخاب کنید.');
+  } else {
+    if (typeof input.title !== 'string' || !input.title.trim() || input.title.trim().length > 150) throw fail('عنوان فعالیت باید بین ۱ تا ۱۵۰ حرف باشد.');
+    if (!catalog.types.some(r => r.id === input.activityTypeId)) throw fail('نوع فعالیت را انتخاب کنید.');
+    out.title = input.title.trim(); out.activityTypeId = input.activityTypeId;
+    if (input.note) { if (typeof input.note !== 'string' || input.note.length > 4000) throw fail('توضیحات بیش از حد مجاز است.'); out.note=input.note; }
+    if (input.dueDate) { if (typeof input.dueDate !== 'string' || !Number.isFinite(Date.parse(input.dueDate))) throw fail('زمان فعالیت معتبر نیست.'); out.dueDate=new Date(input.dueDate).toISOString(); }
+  }
+  return out;
+}
+export function dealBody(record, changes, expectedId) {
+  if (!record || record.Id?.toLowerCase() !== expectedId.toLowerCase()) throw fail('پاسخ معامله با شناسهٔ انتخاب‌شده هم‌خوانی ندارد.',502);
+  if (record.CanEdit === false) throw fail('اجازهٔ ویرایش این معامله را ندارید.',403);
+  // Preserve the fresh snapshot and its items, following the supplied reference.
+  const {Items, DealItems, Owner, Person, Company, ...deal} = record;
+  if (changes.ownerId) deal.OwnerId=changes.ownerId;
+  if (changes.personId) deal.PersonId=changes.personId;
+  if (changes.companyId) deal.CompanyId=changes.companyId;
+  const items=DealItems ?? Items;
+  return {Deal:deal,...(Array.isArray(items)?{DealItems:structuredClone(items)}:{})};
+}
+export function activityBody(dealId, input, record) {
+  const Activity={Title:input.title,ActivityTypeId:input.activityTypeId,DealId:dealId,IsDone:false,RecurrenceType:'OneTime'};
+  const owner=input.ownerId || record?.OwnerId;
+  if (validId(owner)) Activity.OwnerId=owner;
+  if (input.dueDate) Activity.DueDate=input.dueDate;
+  if (input.note) Activity.Note=input.note;
+  // No contact/case associations outside the trusted deal context.
+  return {Activity};
+}
+export async function proxy(token, method, path, body, fetcher=fetch) {
+  const mutation=method !== 'GET';
+  let response, data;
+  try {
+    response=await fetcher('https://marketplace.didar.me'+path,{method,redirect:'manual',signal:AbortSignal.timeout(15000),
+      headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},
+      ...(body?{body:JSON.stringify(body)}:{})});
+    data=await response.json();
+  } catch (error) {
+    console.error(JSON.stringify({event:'proxy_unavailable',operation:path.replace(/[0-9a-f-]{36}/gi,'[id]'),status:response?.status,contentType:response?.headers.get('content-type'),errorName:error?.name}));
+    const failure=fail(mutation?'نتیجهٔ ثبت مشخص نیست؛ پیش از تکرار، معامله را در دیدار بررسی کنید.':'ارتباط با دیدار برقرار نشد.',502,mutation?'WRITE_OUTCOME_UNKNOWN':'UPSTREAM_UNAVAILABLE');
+    failure.diagnostic={operation:path.replace(/[0-9a-f-]{36}/gi,'[id]'),status:response?.status,contentType:response?.headers.get('content-type'),errorName:error?.name};
+    throw failure;
+  }
+  if (!response.ok || data?.succeeded !== true) {
+    const status=response.status >= 400 ? response.status : 422;
+    const e=fail(status===401 || status===410 ? 'زمان اجرا تمام شده؛ اپ را دوباره از دیدار باز کنید.' : 'دیدار درخواست را نپذیرفت.',status,
+      mutation && status>=500?'WRITE_OUTCOME_UNKNOWN':data?.error?.code || 'UPSTREAM_REJECTED');
+    e.traceId=data?.meta?.traceId; throw e;
+  }
+  return data.data?.Response;
+}
+

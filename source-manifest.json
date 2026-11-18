@@ -1,0 +1,100 @@
+{
+  "project": "didar-bulk-deal-edit",
+  "appKind": "edit",
+  "exportDate": "2026-11-16",
+  "textEncoding": "UTF-8",
+  "codeChunkCharacters": 100,
+  "files": [
+    {
+      "path": "src/core.mjs",
+      "binary": false,
+      "bytes": 6925,
+      "lines": 96,
+      "sha256": "c89666fdc998d032f3ed9ab5908b35a21455de9900993fcc06983260fde60d50"
+    },
+    {
+      "path": "src/worker.mjs",
+      "binary": false,
+      "bytes": 19215,
+      "lines": 167,
+      "sha256": "ec9290b6fe19d05bf1b8ad81743b6a9dcb7f044612f92de81f9b84aaeb6df999"
+    },
+    {
+      "path": "public/app.js",
+      "binary": false,
+      "bytes": 12326,
+      "lines": 92,
+      "sha256": "7287583df11131b66133bbc40271152f1a02af5900ed046cd383c9b1bef2f7cb"
+    },
+    {
+      "path": "public/app.css",
+      "binary": false,
+      "bytes": 7350,
+      "lines": 51,
+      "sha256": "c9612dc9a3b1402c0042b5f82455c2e9fcfa38bede54993fb75462824c18e26b"
+    },
+    {
+      "path": "public/persian-date.js",
+      "binary": false,
+      "bytes": 6837,
+      "lines": 139,
+      "sha256": "07d2a83f6a80355277a07191df73c032e6b1d1e37b1341337479455117ecc8b6"
+    },
+    {
+      "path": "public/font.woff2",
+      "binary": true,
+      "bytes": 29460,
+      "lines": null,
+      "sha256": "2c66c054705facb0107c14476d3572d1f5325ba29dcd2081fa4435f3cdc16781"
+    },
+    {
+      "path": "tests/core.test.mjs",
+      "binary": false,
+      "bytes": 5120,
+      "lines": 55,
+      "sha256": "90914038011103911a89a79b35c4b26871092f23e4a034743f15a44ad4954005"
+    },
+    {
+      "path": "tests/runtime.test.mjs",
+      "binary": false,
+      "bytes": 8986,
+      "lines": 82,
+      "sha256": "383f7a29aaf00bb000a3cbf73633572fbaf92600da457f47fcb692ba6962cf85"
+    },
+    {
+      "path": "tests/persian-date.test.mjs",
+      "binary": false,
+      "bytes": 1330,
+      "lines": 27,
+      "sha256": "56d0f533d1e865f866c1ffdb3cbef38b418394d453580ebde4057ea0efa10b75"
+    },
+    {
+      "path": "wrangler.jsonc",
+      "binary": false,
+      "bytes": 776,
+      "lines": 41,
+      "sha256": "09612f7ebe5c999fd6802afb786649a7a94107104bd13c2c4dfb32d75767c271"
+    },
+    {
+      "path": "package.json",
+      "binary": false,
+      "bytes": 370,
+      "lines": 19,
+      "sha256": "a85582ee8f831f7477cc0490849b4fd7707109e059562321b090454e1d3a2b65"
+    },
+    {
+      "path": ".gitignore",
+      "binary": false,
+      "bytes": 54,
+      "lines": 7,
+      "sha256": "c0ddac4705647ee940fd177741d75081fbb50a584cdff72e6cfe28fdae7d7875"
+    },
+    {
+      "path": "README.md",
+      "binary": false,
+      "bytes": 2872,
+      "lines": 43,
+      "sha256": "fe7f84a6ad396471b19b0258370c7658918ce705dbdef1a911bb566d137a4590"
+    }
+  ]
+}

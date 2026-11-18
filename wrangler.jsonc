@@ -1,0 +1,40 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "didar-bulk-deal-edit",
+  "account_id": "596b8968cbda6bdfd4baece77887affd",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-11-15",
+  "workers_dev": true,
+  "vars": {
+    "APP_KIND": "edit"
+  },
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "RECORDS",
+        "class_name": "AppRecord"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "AppRecord"
+      ]
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.01
+    }
+  }
+}
