@@ -1,5 +1,5 @@
 import {DurableObject} from 'cloudflare:workers';
-import {validId,tenantFromExchangedToken,validateContext,usersList,typesList,validateInput,dealBody,activityBody,proxy,fail} from './core.mjs';
+import {validId,tenantFromExchangedToken,validateContext,usersList,typesList,validateInput,dealBody,activityBody,openApi,OPEN_API,fail} from './core.mjs';
 
 const titles={edit:'ویرایش گروهی معاملات',activities:'ایجاد گروهی فعالیت'};
 const record=(env,name)=>env.RECORDS.getByName(name);
@@ -52,28 +52,27 @@ export class AppRecord extends DurableObject {
   async token(){return decrypt(this.active().token,this.env.STORAGE_KEY);}
   async catalog(){
     const run=this.active();const saved=this.read('catalog');if(saved)return saved;
-    const token=await this.token();const trustedTenant=tenantFromExchangedToken(token);
-    const [users,types,biz]=await Promise.all([
-      proxy(token,'GET','/api/v1/proxy/users'),
-      this.env.APP_KIND==='activities'?proxy(token,'GET','/api/v1/proxy/activity-types'):Promise.resolve([]),
-      trustedTenant?Promise.resolve({Id:trustedTenant}):proxy(token,'GET','/api/v1/proxy/biz-domain/info')]);
-    if(!validId(biz?.Id))throw fail('شناسهٔ کسب‌وکار معتبر نیست.',502);
-    let keys={};try{keys=JSON.parse(this.env.CONTACT_SEARCH_KEYS||'{}');}catch{throw fail('تنظیمات جستجوی سرور معتبر نیست.',503);}
-    const result={users:usersList(users),types:typesList(types),bizDomainId:biz.Id,bizTitle:biz.Title||biz.Name||'',count:run.context.entityIds.length,expiresAt:run.expiresAt,contactSearchReady:Boolean(keys[biz.Id.toLowerCase()])};
+    const trustedTenant=tenantFromExchangedToken(await this.token());
+    // Data access goes through Didar Open API with the server's API key. The
+    // first selected deal tells us which business that key belongs to, and it
+    // must match the business that launched this run.
+    const [users,types,firstDeal]=await Promise.all([
+      openApi(this.env,OPEN_API.users),
+      this.env.APP_KIND==='activities'?openApi(this.env,OPEN_API.activityTypes):Promise.resolve([]),
+      openApi(this.env,OPEN_API.dealDetail,{Id:run.context.entityIds[0]})]);
+    const keyTenant=validId(firstDeal?.BizDomainId)?firstDeal.BizDomainId.toLowerCase():null;
+    if(!keyTenant)throw fail('شناسهٔ کسب‌وکار معتبر نیست.',502);
+    if(trustedTenant&&trustedTenant!==keyTenant)throw fail('کلید API دیدار متعلق به کسب‌وکار دیگری است؛ اپ برای این کسب‌وکار تنظیم نشده است.',403,'TENANT_MISMATCH');
+    const result={users:usersList(users),types:typesList(types),bizDomainId:keyTenant,bizTitle:'',count:run.context.entityIds.length,expiresAt:run.expiresAt,contactSearchReady:this.env.APP_KIND==='edit'};
     this.write('catalog',result);return result;
   }
   async search(kind,query){
     if(this.env.APP_KIND!=='edit'||!['person','company'].includes(kind)||typeof query!=='string'||query.trim().length<2||query.length>100)throw fail('حداقل دو حرف از نام را وارد کنید.');
-    const c=await this.catalog();const keys=JSON.parse(this.env.CONTACT_SEARCH_KEYS||'{}');const key=keys[c.bizDomainId.toLowerCase()];
-    if(!key)throw fail('جستجوی اشخاص و شرکت‌ها به کلید API عادی همین کسب‌وکار نیاز دارد؛ مدیر سرویس باید آن را تنظیم کند.',503,'CONTACT_SEARCH_NOT_CONFIGURED');
-    // The public Marketplace contract has no contact-search endpoint. Use only
-    // the documented CRM Didaryab search with a separately configured API key.
-    // The installation ApiKey is never used for data access.
-    const url=new URL('https://app.didar.me/api/search/search');url.searchParams.set('apikey',key);
-    const r=await fetch(url,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:JSON.stringify({Keyword:query.trim(),Types:[kind==='person'?'contact':'company']})});
-    const b=await r.json();if(!r.ok||!Array.isArray(b?.Response?.List))throw fail('جستجوی مخاطبان انجام نشد.',502);
+    const c=await this.catalog();
+    const found=await openApi(this.env,OPEN_API.search,{Keyword:query.trim(),Types:[kind==='person'?'contact':'company']});
+    if(!Array.isArray(found?.List))throw fail('جستجوی مخاطبان انجام نشد.',502);
     const type=kind==='person'?'contact':'company';
-    const items=b.Response.List.filter(x=>validId(x.Id)&&!x.IsDeleted&&x._tp===type&&String(x.BizdomainId).toLowerCase()===c.bizDomainId.toLowerCase()).slice(0,30)
+    const items=found.List.filter(x=>validId(x.Id)&&!x.IsDeleted&&x._tp===type&&String(x.BizdomainId).toLowerCase()===c.bizDomainId).slice(0,30)
       .map(x=>({id:x.Id,label:x.DisplayName||[x.FirstName,x.LastName].filter(Boolean).join(' ')||x.Title||x.Id,detail:x.MobilePhone||x.WorkPhone||''}));
     const offered=this.read('offered')||{};for(const item of items)offered[item.id.toLowerCase()]=kind;this.write('offered',offered);return items;
   }
@@ -97,11 +96,11 @@ export class AppRecord extends DurableObject {
       const id=run.context.entityIds[job.results.length];job.working=id;this.write('job',job);
       let output,writing=false;
       try{
-        const token=await this.token();const deal=await proxy(token,'GET','/api/v1/deals/'+id);
-        if(deal?.Id?.toLowerCase()!==id)throw fail('معاملهٔ دریافت‌شده معتبر نیست.',502);
+        const c=await this.catalog();const deal=await openApi(this.env,OPEN_API.dealDetail,{Id:id});
+        if(deal?.Id?.toLowerCase()!==id||String(deal.BizDomainId).toLowerCase()!==c.bizDomainId)throw fail('معاملهٔ دریافت‌شده معتبر نیست.',502);
         const body=this.env.APP_KIND==='edit'?dealBody(deal,job.input,id):activityBody(id,job.input,deal);
         writing=true;
-        const saved=await proxy(token,this.env.APP_KIND==='edit'?'PUT':'POST',this.env.APP_KIND==='edit'?'/api/v1/deals/'+id:'/api/v1/activities',body);
+        const saved=await openApi(this.env,this.env.APP_KIND==='edit'?OPEN_API.saveDeal:OPEN_API.saveActivity,body,{mutation:true});
         if(!validId(saved?.Id)||(this.env.APP_KIND==='edit'&&saved.Id.toLowerCase()!==id))throw fail('پاسخ ثبت قابل تأیید نیست.',502,'WRITE_OUTCOME_UNKNOWN');
         output={id,title:deal.Title||id,status:'success',...(this.env.APP_KIND==='activities'?{activityId:saved.Id}:{})};
       }catch(e){output={id,status:writing&&(e.code==='WRITE_OUTCOME_UNKNOWN'||!e.status)?'unknown':'failed',message:e.message,code:e.code,traceId:e.traceId};}
@@ -113,7 +112,7 @@ export class AppRecord extends DurableObject {
 
 async function handle(request,env){
   const url=new URL(request.url),path=url.pathname;
-  if(path==='/health')return json({ok:true,app:env.APP_KIND,configured:configured(env)});
+  if(path==='/health')return json({ok:true,app:env.APP_KIND,configured:configured(env),openApiConfigured:Boolean(env.DIDAR_API_KEY&&env.DIDAR_API_BASE_URL)});
   if(path==='/manifest.json')return json({name:titles[env.APP_KIND],callbackUrl:url.origin+'/install/callback',iframeUrl:url.origin+'/didar/launch',scopes:env.APP_KIND==='edit'?['basicinfo','deals.fullaccess','contacts']:['basicinfo','deals','activities.fullaccess'],extension:{contentType:1,surfaceType:1,location:1}});
   if(path==='/install/start'){
     assertConfigured(env);if(!env.DIDAR_INSTALLATION_URL)throw fail('لینک نصب Developer Hub هنوز تنظیم نشده است.',503);

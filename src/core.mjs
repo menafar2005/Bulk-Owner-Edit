@@ -70,26 +70,44 @@ export function activityBody(dealId, input, record) {
   // No contact/case associations outside the trusted deal context.
   return {Activity};
 }
-export async function proxy(token, method, path, body, fetcher=fetch) {
-  const mutation=method !== 'GET';
+// Didar Open API (https://app.didar.me/api/...?apikey=...). Every endpoint is a
+// POST; the API key travels only in the query string and is never logged.
+export const OPEN_API = {
+  users: '/api/User/List',
+  activityTypes: '/api/activity/GetActivityType',
+  dealDetail: '/api/deal/getdealdetail',
+  saveDeal: '/api/deal/save_v2',
+  saveActivity: '/api/activity/save',
+  search: '/api/search/search',
+};
+export function openApiUrl(env, path) {
+  if (!env.DIDAR_API_KEY || !env.DIDAR_API_BASE_URL) throw fail('کلید API یا آدرس پایهٔ Open API دیدار روی سرور تنظیم نشده است.', 503, 'API_NOT_CONFIGURED');
+  let url;
+  try { url = new URL(path, env.DIDAR_API_BASE_URL); } catch { throw fail('آدرس پایهٔ Open API دیدار معتبر نیست.', 503, 'API_NOT_CONFIGURED'); }
+  if (url.protocol !== 'https:') throw fail('آدرس پایهٔ Open API دیدار باید HTTPS باشد.', 503, 'API_NOT_CONFIGURED');
+  url.searchParams.set('apikey', env.DIDAR_API_KEY);
+  return url;
+}
+export async function openApi(env, path, body, {mutation = false, fetcher = fetch} = {}) {
+  const url = openApiUrl(env, path);
+  const operation = path.replace(/[0-9a-f-]{36}/gi, '[id]');
   let response, data;
   try {
-    response=await fetcher('https://marketplace.didar.me'+path,{method,redirect:'manual',signal:AbortSignal.timeout(15000),
-      headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},
-      ...(body?{body:JSON.stringify(body)}:{})});
-    data=await response.json();
+    response = await fetcher(url, {method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15000),
+      headers: {Accept: 'application/json', ...(body ? {'Content-Type': 'application/json'} : {})},
+      ...(body ? {body: JSON.stringify(body)} : {})});
+    data = await response.json();
   } catch (error) {
-    console.error(JSON.stringify({event:'proxy_unavailable',operation:path.replace(/[0-9a-f-]{36}/gi,'[id]'),status:response?.status,contentType:response?.headers.get('content-type'),errorName:error?.name}));
-    const failure=fail(mutation?'نتیجهٔ ثبت مشخص نیست؛ پیش از تکرار، معامله را در دیدار بررسی کنید.':'ارتباط با دیدار برقرار نشد.',502,mutation?'WRITE_OUTCOME_UNKNOWN':'UPSTREAM_UNAVAILABLE');
-    failure.diagnostic={operation:path.replace(/[0-9a-f-]{36}/gi,'[id]'),status:response?.status,contentType:response?.headers.get('content-type'),errorName:error?.name};
+    const diagnostic = {operation, status: response?.status, contentType: response?.headers.get('content-type'), errorName: error?.name};
+    console.error(JSON.stringify({event: 'open_api_unavailable', ...diagnostic}));
+    const failure = fail(mutation ? 'نتیجهٔ ثبت مشخص نیست؛ پیش از تکرار، معامله را در دیدار بررسی کنید.' : 'ارتباط با دیدار برقرار نشد.', 502, mutation ? 'WRITE_OUTCOME_UNKNOWN' : 'UPSTREAM_UNAVAILABLE');
+    failure.diagnostic = diagnostic;
     throw failure;
   }
-  if (!response.ok || data?.succeeded !== true) {
-    const status=response.status >= 400 ? response.status : 422;
-    const e=fail(status===401 || status===410 ? 'زمان اجرا تمام شده؛ اپ را دوباره از دیدار باز کنید.' : 'دیدار درخواست را نپذیرفت.',status,
-      mutation && status>=500?'WRITE_OUTCOME_UNKNOWN':data?.error?.code || 'UPSTREAM_REJECTED');
-    e.traceId=data?.meta?.traceId; throw e;
+  if (!response.ok || data?.Response === undefined || data?.Response === null) {
+    const status = response.status >= 400 ? response.status : 422;
+    const message = status === 401 || status === 403 ? 'کلید API دیدار معتبر نیست یا دسترسی لازم را ندارد.' : 'دیدار درخواست را نپذیرفت.';
+    throw fail(message, status === 401 || status === 403 ? 503 : status, mutation && status >= 500 ? 'WRITE_OUTCOME_UNKNOWN' : status === 401 || status === 403 ? 'API_KEY_REJECTED' : 'UPSTREAM_REJECTED');
   }
-  return data.data?.Response;
+  return data.Response;
 }
-

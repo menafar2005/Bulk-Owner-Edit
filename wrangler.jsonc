@@ -1,12 +1,15 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "didar-bulk-deal-edit",
-  "account_id": "596b8968cbda6bdfd4baece77887affd",
+  "name": "bulk-owner-edit",
+  "account_id": "d0ac471abaa993e32de886588d824a55",
   "main": "src/worker.mjs",
   "compatibility_date": "2026-11-15",
   "workers_dev": true,
   "vars": {
-    "APP_KIND": "edit"
+    "APP_KIND": "edit",
+    // Base URL for Didar Open API requests. The API key itself is the
+    // DIDAR_API_KEY secret (npx wrangler secret put DIDAR_API_KEY).
+    "DIDAR_API_BASE_URL": "https://app.didar.me"
   },
   "assets": {
     "directory": "public",

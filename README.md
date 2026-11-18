@@ -6,10 +6,10 @@
 
 ## آدرس‌ها
 
-- سرویس: https://didar-bulk-deal-edit.mamozayyani.workers.dev
-- Callback نصب: https://didar-bulk-deal-edit.mamozayyani.workers.dev/install/callback
-- Custom Modal: https://didar-bulk-deal-edit.mamozayyani.workers.dev/didar/launch
-- وضعیت سرویس: https://didar-bulk-deal-edit.mamozayyani.workers.dev/health
+- سرویس: https://bulk-owner-edit.ehsan2005-ir.workers.dev
+- Callback نصب: https://bulk-owner-edit.ehsan2005-ir.workers.dev/install/callback
+- Custom Modal: https://bulk-owner-edit.ehsan2005-ir.workers.dev/didar/launch
+- وضعیت سرویس: https://bulk-owner-edit.ehsan2005-ir.workers.dev/health
 
 ## اجرا و انتشار
 
@@ -29,9 +29,19 @@ npm run deploy
 - DIDAR_CLIENT_SECRET
 - DIDAR_INSTALLATION_URL
 - STORAGE_KEY: کلید قوی برای رمزنگاری داده‌های ذخیره‌شده.
-- CONTACT_SEARCH_KEYS: یک رشتهٔ JSON که شناسهٔ بیزنس با حروف کوچک را به API Key همان بیزنس نگاشت می‌کند.
+- DIDAR_API_KEY: کلید Open API همان کسب‌وکاری که اپ را استفاده می‌کند.
 
-مقادیر واقعی کلیدها، توکن‌ها و اطلاعات ورود در این بسته قرار ندارند. برای توسعهٔ محلی، secretها را در فایل محلی .dev.vars تنظیم کنید و آن را منتشر نکنید.
+مقادیر واقعی کلیدها، توکن‌ها و اطلاعات ورود در این بسته قرار ندارند. برای توسعهٔ محلی، فایل .dev.vars.example را به .dev.vars کپی و مقادیر را پر کنید؛ فایل .dev.vars را منتشر نکنید.
+
+## Open API دیدار
+
+خواندن کاربران، نوع فعالیت‌ها و معاملات، جستجوی اشخاص و شرکت‌ها و ثبت تغییرات از طریق Open API دیدار انجام می‌شود. توکن اجرای مارکت‌پلیس فقط برای تشخیص کسب‌وکاری که اپ را باز کرده استفاده می‌شود.
+
+- آدرس پایه در متغیر DIDAR_API_BASE_URL در wrangler.jsonc است (پیش‌فرض: https://app.didar.me) و باید HTTPS باشد.
+- کلید API در secret به نام DIDAR_API_KEY است و فقط در query string درخواست‌ها (apikey) فرستاده می‌شود؛ هرگز در سورس یا لاگ نوشته نمی‌شود.
+- مسیرهای Open API در ثابت OPEN_API داخل src/core.mjs تعریف شده‌اند. همهٔ درخواست‌ها POST هستند.
+- هر کلید API فقط به یک کسب‌وکار تعلق دارد. شناسهٔ کسب‌وکار کلید از اولین معاملهٔ انتخاب‌شده خوانده و با کسب‌وکار اجراکنندهٔ اپ مقایسه می‌شود. اگر یکی نباشند، اجرا پیش از هر ثبتی با خطای TENANT_MISMATCH متوقف می‌شود.
+- اگر کلید یا آدرس پایه تنظیم نشده باشد، خطای API_NOT_CONFIGURED برمی‌گردد. مسیر /health در فیلد openApiConfigured وضعیت تنظیم را نشان می‌دهد.
 
 ## فایل‌ها
 
