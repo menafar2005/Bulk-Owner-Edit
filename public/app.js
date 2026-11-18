@@ -13,16 +13,18 @@ const options=(items,placeholder)=>`<option value="">${esc(placeholder)}</option
 function error(message){let el=document.getElementById('error');if(!el){el=document.createElement('p');el.id='error';el.className='notice danger';el.setAttribute('role','alert');app.prepend(el);}el.textContent=message;el.hidden=false;}
 async function editor(){
   const {mountActivitySchedule}=config.kind==='activities'?await import('./persian-date.js'):{};
-  app.innerHTML=`<p class="intro"><strong>${number(catalog.count)} معاملهٔ انتخاب‌شده</strong>${catalog.bizTitle?` <span class="muted">· ${esc(catalog.bizTitle)}</span>`:''}</p>
+  app.innerHTML=`${config.kind==='edit'?'':`<p class="intro"><strong>${number(catalog.count)} معاملهٔ انتخاب‌شده</strong>${catalog.bizTitle?` <span class="muted">· ${esc(catalog.bizTitle)}</span>`:''}</p>`}
   <form id="form"><div id="error" role="alert" class="notice danger" hidden></div>
   ${config.kind==='edit'?`
-  <p class="notice">فیلدهای فعال‌شده روی همهٔ معاملات انتخاب‌شده اعمال می‌شوند.</p>
-  <div class="edit-fields">
-  <section class="field-card"><label class="check"><input type="checkbox" id="change-owner">تغییر مسئول معامله</label><div id="owner-fields" hidden><label for="owner">مسئول جدید</label><select id="owner">${options(catalog.users,'انتخاب مسئول از کاربران کسب‌وکار')}</select></div></section>
-  ${['person','company'].map((type,i)=>`<section class="field-card"><label class="check"><input type="checkbox" id="change-${type}" ${!catalog.contactSearchReady?'disabled':''}>تغییر ${i?'شرکت':'شخص'} معامله</label><div id="${type}-fields" hidden><label for="${type}-search">جستجوی ${i?'شرکت':'شخص'}</label><input id="${type}-search" type="search" autocomplete="off" placeholder="حداقل دو حرف از نام را بنویسید" aria-controls="${type}-results"><div id="${type}-results" class="search-results" role="listbox" aria-label="نتایج جستجو"></div><div id="${type}-selected" class="selected" aria-live="polite"></div></div></section>`).join('')}
+  <div class="owner-form">
+  <div class="deal-count"><span>تعداد معاملات انتخاب‌شده</span><strong>${number(catalog.count)} معامله</strong></div>
+  <label for="owner" class="field-label">مسئول جدید</label>
+  <div class="select-wrap"><select id="owner" required>${options(catalog.users,'انتخاب مسئول جدید')}</select></div>
+  <label class="check"><input type="checkbox" id="include-person">شخص این معاملات را نیز به همین مسئول اختصاص بده</label>
+  <label class="check"><input type="checkbox" id="include-company">شرکت این معاملات را نیز به همین مسئول اختصاص بده</label>
   </div>
-  ${!catalog.contactSearchReady?'<p class="notice warning">انتخاب شخص و شرکت پس از تنظیم دسترسی جستجوی مخاطبان توسط مدیر سرویس فعال می‌شود.</p>':''}
-  `:`<div class="grid"><div class="field"><label for="title">عنوان فعالیت <span class="required">*</span></label><input id="title" maxlength="150" required placeholder="مثلاً پیگیری پیش‌فاکتور"></div>
+  <footer class="actions"><button id="cancel" type="button" class="secondary">انصراف</button><button type="submit">اعمال تغییرات</button></footer></form>`
+  :`<div class="grid"><div class="field"><label for="title">عنوان فعالیت <span class="required">*</span></label><input id="title" maxlength="150" required placeholder="مثلاً پیگیری پیش‌فاکتور"></div>
   <div class="field"><label for="activity-type">نوع فعالیت <span class="required">*</span></label><select id="activity-type" required>${options(catalog.types,'نوع فعالیت را انتخاب کنید')}</select></div></div>
   <div class="grid"><div class="field"><label for="owner">مسئول فعالیت</label><select id="owner">${options(catalog.users,'مسئول هر معامله')}</select></div>
   <div class="field"><label for="due-date">زمان انجام فعالیت (اختیاری)</label>
@@ -33,17 +35,15 @@ async function editor(){
       <div class="calendar-actions"><button id="due-today" type="button">امروز</button><button id="due-clear" type="button">پاک کردن زمان</button><button id="due-cancel" type="button">انصراف</button></div>
     </dialog></div></div>
   <div class="field"><label for="note">توضیحات (اختیاری)</label><textarea id="note" maxlength="4000" rows="2" placeholder="توضیحات لازم برای انجام فعالیت"></textarea></div>
-  <p class="notice">برای هر معامله، یک فعالیت جداگانه ساخته می‌شود.</p>`}
-  <footer><span class="muted" id="time-left"></span><button type="submit">بررسی و تأیید</button></footer></form>`;
-  for(const type of ['owner','person','company'])document.getElementById('change-'+type)?.addEventListener('change',e=>document.getElementById(type+'-fields').hidden=!e.target.checked);
-  if(config.kind==='edit')for(const type of ['person','company'])setupSearch(type);
+  <p class="notice">برای هر معامله، یک فعالیت جداگانه ساخته می‌شود.</p>
+  <footer><span class="muted" id="time-left"></span><button type="submit">بررسی و تأیید</button></footer></form>`}`;
+  document.getElementById('cancel')?.addEventListener('click',closeModal);
   const form=document.getElementById('form'),readSchedule=mountActivitySchedule?.(form);
   form.addEventListener('submit',e=>{e.preventDefault();try{
     formData={};let dueLabel;const owner=document.getElementById('owner').value;
     if(config.kind==='edit'){
-      if(document.getElementById('change-owner').checked){if(!owner)throw new Error('مسئول جدید را انتخاب کنید.');formData.ownerId=owner;}
-      for(const type of ['person','company'])if(document.getElementById('change-'+type).checked){const id=document.getElementById(type+'-search').dataset.selected;if(!id)throw new Error((type==='person'?'شخص':'شرکت')+' را از نتیجهٔ جستجو انتخاب کنید.');formData[type+'Id']=id;}
-      if(!Object.keys(formData).length)throw new Error('حداقل یک تغییر را فعال کنید.');
+      if(!owner)throw new Error('مسئول جدید را انتخاب کنید.');
+      formData={ownerId:owner,includePerson:document.getElementById('include-person').checked,includeCompany:document.getElementById('include-company').checked};
     }else{
       formData.title=document.getElementById('title').value.trim();formData.activityTypeId=document.getElementById('activity-type').value;
       const due=readSchedule();if(due){formData.dueDate=due.iso;dueLabel=due.label;}
@@ -52,21 +52,21 @@ async function editor(){
     confirmForm(dueLabel);
   }catch(e){error(e.message);}});
 }
-function setupSearch(type){
-  const input=document.getElementById(type+'-search'),results=document.getElementById(type+'-results'),selected=document.getElementById(type+'-selected');let timer,sequence=0;
-  input.addEventListener('input',()=>{delete input.dataset.selected;selected.textContent='';clearTimeout(timer);const seq=++sequence;
-    if(input.value.trim().length<2){results.textContent='';return;}
-    timer=setTimeout(async()=>{results.textContent='در حال جستجو…';try{
-      const items=await api('search',{kind:type,query:input.value});if(seq!==sequence)return;results.innerHTML='';
-      if(!items.length){results.textContent='نتیجه‌ای پیدا نشد.';return;}
-      for(const item of items){const b=document.createElement('button');b.type='button';b.className='search-option';b.setAttribute('role','option');b.textContent=item.label+(item.detail?' · '+item.detail:'');b.addEventListener('click',()=>{sequence++;input.value=item.label;input.dataset.selected=item.id;selected.textContent='انتخاب‌شده: '+item.label;results.innerHTML='';});results.append(b);}
-    }catch(e){if(seq===sequence)results.textContent=e.message;}},350);
-  });
+// Cancel asks Didar to close its modal through the Marketplace SDK postMessage
+// contract. If Didar does not answer (permission or appId not enabled yet), the
+// user is told to use the modal's own close button.
+function closeModal(){
+  const origin='https://app.didar.me',id='close-'+Date.now();let settled=false;
+  const done=ok=>{if(settled)return;settled=true;removeEventListener('message',onMessage);if(!ok)error('برای بستن، از دکمهٔ × بالای پنجره استفاده کنید.');};
+  function onMessage(e){if(e.origin===origin&&e.data?.source==='didar-marketplace-host'&&e.data.id===id)done(e.data.ok===true);}
+  addEventListener('message',onMessage);setTimeout(()=>done(false),3000);
+  try{parent.postMessage({source:'didar-marketplace-sdk',version:1,id,appId:config.appId,action:'popup.close',payload:{result:false}},origin);}catch{done(false);}
 }
 function confirmForm(dueLabel){
   const labels=[];
-  if(formData.ownerId)labels.push('مسئول: '+catalog.users.find(u=>u.id===formData.ownerId)?.label);
-  for(const type of ['person','company'])if(formData[type+'Id'])labels.push((type==='person'?'شخص: ':'شرکت: ')+document.getElementById(type+'-search').value);
+  if(formData.ownerId)labels.push((config.kind==='edit'?'مسئول جدید معامله: ':'مسئول: ')+catalog.users.find(u=>u.id===formData.ownerId)?.label);
+  if(formData.includePerson)labels.push('مسئول شخص متصل به هر معامله هم به همین مسئول تغییر می‌کند.');
+  if(formData.includeCompany)labels.push('مسئول شرکت متصل به هر معامله هم به همین مسئول تغییر می‌کند.');
   if(formData.title)labels.push('عنوان: '+formData.title,'نوع: '+catalog.types.find(t=>t.id===formData.activityTypeId)?.label);
   if(dueLabel)labels.push('زمان انجام: '+dueLabel);
   const panel=document.createElement('div');panel.className='confirm';panel.innerHTML=`<h2>تأیید ${config.kind==='edit'?'تغییرات':'ایجاد فعالیت‌ها'}</h2><p>این عملیات برای <strong>${number(catalog.count)} معامله</strong> انجام می‌شود.</p><ul>${labels.map(t=>'<li>'+esc(t)+'</li>').join('')}</ul><p class="muted">پس از تأیید، نتیجهٔ هر معامله را همین‌جا می‌بینید.</p><div id="error" hidden class="notice danger" role="alert"></div><footer><button id="back" type="button" class="secondary">بازگشت به فرم</button><button id="confirm" type="button">تأیید و ${config.kind==='edit'?'اعمال تغییرات':'ایجاد فعالیت‌ها'}</button></footer>`;

@@ -26,9 +26,9 @@ export function typesList(rows) {
   if (!Array.isArray(rows)) throw fail('فهرست نوع فعالیت معتبر نیست.', 502);
   return rows.filter(r => !r.IsDisabled && r.ShowInAddTask !== false && validId(r.Id)).map(r => ({id:r.Id,label:r.Title || r.Name || r.Id}));
 }
-export function validateInput(kind, input, catalog, offered = {}) {
+export function validateInput(kind, input, catalog) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw fail('فرم معتبر نیست.');
-  const allowed = kind === 'edit' ? ['ownerId','personId','companyId'] : ['title','activityTypeId','ownerId','dueDate','note'];
+  const allowed = kind === 'edit' ? ['ownerId','includePerson','includeCompany'] : ['title','activityTypeId','ownerId','dueDate','note'];
   if (Object.keys(input).some(k => !allowed.includes(k))) throw fail('فرم شامل فیلد ناشناخته است.');
   const out = {};
   if (input.ownerId) {
@@ -36,11 +36,13 @@ export function validateInput(kind, input, catalog, offered = {}) {
     out.ownerId = input.ownerId;
   }
   if (kind === 'edit') {
-    for (const k of ['personId','companyId']) if (input[k]) {
-      if (!validId(input[k]) || offered[input[k].toLowerCase()] !== (k === 'personId' ? 'person' : 'company')) throw fail('شخص یا شرکت را از نتیجهٔ جستجو انتخاب کنید.');
-      out[k] = input[k];
+    if (!out.ownerId) throw fail('مسئول جدید را انتخاب کنید.');
+    // The deal's own person and company links are never changed; these flags
+    // only move the owner of the person/company already linked to each deal.
+    for (const k of ['includePerson','includeCompany']) {
+      if (input[k] !== undefined && typeof input[k] !== 'boolean') throw fail('فرم معتبر نیست.');
+      out[k] = input[k] === true;
     }
-    if (!Object.keys(out).length) throw fail('حداقل یک تغییر انتخاب کنید.');
   } else {
     if (typeof input.title !== 'string' || !input.title.trim() || input.title.trim().length > 150) throw fail('عنوان فعالیت باید بین ۱ تا ۱۵۰ حرف باشد.');
     if (!catalog.types.some(r => r.id === input.activityTypeId)) throw fail('نوع فعالیت را انتخاب کنید.');
@@ -55,11 +57,28 @@ export function dealBody(record, changes, expectedId) {
   if (record.CanEdit === false) throw fail('اجازهٔ ویرایش این معامله را ندارید.',403);
   // Preserve the fresh snapshot and its items, following the supplied reference.
   const {Items, DealItems, Owner, Person, Company, ...deal} = record;
+  // Only the owner changes; PersonId and CompanyId stay exactly as they are.
   if (changes.ownerId) deal.OwnerId=changes.ownerId;
-  if (changes.personId) deal.PersonId=changes.personId;
-  if (changes.companyId) deal.CompanyId=changes.companyId;
   const items=DealItems ?? Items;
   return {Deal:deal,...(Array.isArray(items)?{DealItems:structuredClone(items)}:{})};
+}
+const segmentId = s => typeof s === 'string' ? s : s?.Id ?? s?.SegmentId;
+// Read-modify-write of a person or company linked to a selected deal: the fresh
+// snapshot is sent back with only OwnerId changed.
+export function contactBody(record, ownerId, expectedId, type) {
+  if (!record || record.Id?.toLowerCase() !== expectedId.toLowerCase()) throw fail('پاسخ مخاطب با شناسهٔ معامله هم‌خوانی ندارد.',502);
+  if (String(record.Type).toLowerCase() !== type.toLowerCase()) throw fail('نوع مخاطب با معامله هم‌خوانی ندارد.',502);
+  if (record.CanEdit === false) throw fail(type === 'Person' ? 'اجازهٔ ویرایش شخص این معامله را ندارید.' : 'اجازهٔ ویرایش شرکت این معامله را ندارید.',403);
+  const {Owner, Segments, ...contact} = record;
+  contact.OwnerId = ownerId;
+  const body = {Contact: contact};
+  if (Array.isArray(Segments) && Segments.length) {
+    const ids = Segments.map(segmentId);
+    // Never risk dropping group memberships we cannot send back unchanged.
+    if (!ids.every(validId)) throw fail('گروه‌های این مخاطب قابل حفظ نیستند؛ مسئول آن تغییر نکرد.',422);
+    body.SegmentIds = ids;
+  }
+  return body;
 }
 export function activityBody(dealId, input, record) {
   const Activity={Title:input.title,ActivityTypeId:input.activityTypeId,DealId:dealId,IsDone:false,RecurrenceType:'OneTime'};
@@ -78,7 +97,8 @@ export const OPEN_API = {
   dealDetail: '/api/deal/getdealdetail',
   saveDeal: '/api/deal/save_v2',
   saveActivity: '/api/activity/save',
-  search: '/api/search/search',
+  contactDetail: '/api/contact/GetContactDetail',
+  saveContact: '/api/contact/save',
 };
 export function openApiUrl(env, path) {
   if (!env.DIDAR_API_KEY || !env.DIDAR_API_BASE_URL) throw fail('کلید API یا آدرس پایهٔ Open API دیدار روی سرور تنظیم نشده است.', 503, 'API_NOT_CONFIGURED');

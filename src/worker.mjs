@@ -1,7 +1,7 @@
 import {DurableObject} from 'cloudflare:workers';
-import {validId,tenantFromExchangedToken,validateContext,usersList,typesList,validateInput,dealBody,activityBody,openApi,OPEN_API,fail} from './core.mjs';
+import {validId,tenantFromExchangedToken,validateContext,usersList,typesList,validateInput,dealBody,contactBody,activityBody,openApi,OPEN_API,fail} from './core.mjs';
 
-const titles={edit:'ویرایش گروهی معاملات',activities:'ایجاد گروهی فعالیت'};
+const titles={edit:'تغییر گروهی مسئول معامله',activities:'ایجاد گروهی فعالیت'};
 const record=(env,name)=>env.RECORDS.getByName(name);
 async function call(stub,method,...args){const result=await stub.dispatch(method,args);if(!result.ok)throw Object.assign(new Error(result.error.message),result.error);return result.data;}
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
@@ -36,7 +36,7 @@ export class AppRecord extends DurableObject {
   read(key){const rows=this.ctx.storage.sql.exec('SELECT value FROM records WHERE key=?',key).toArray();return rows.length?JSON.parse(rows[0].value):null;}
   write(key,value){this.ctx.storage.sql.exec('INSERT OR REPLACE INTO records (key,value) VALUES (?,?)',key,JSON.stringify(value));}
   async dispatch(method,args){
-    if(!['saveInstallation','stateCreate','stateTake','stateCreateOnce','open','catalog','search','start','status','step'].includes(method))return {ok:false,error:{message:'Not found',status:404}};
+    if(!['saveInstallation','stateCreate','stateTake','stateCreateOnce','open','catalog','start','status','step'].includes(method))return {ok:false,error:{message:'Not found',status:404}};
     try{return {ok:true,data:await this[method](...args)};}catch(e){if(!e.status)console.error(JSON.stringify({event:'app_record_error',method,errorName:e.name}));return {ok:false,error:{message:e.status?e.message:'ارتباط با دیدار برقرار نشد.',status:e.status||502,code:e.code||'UPSTREAM_UNAVAILABLE',traceId:e.traceId,diagnostic:e.diagnostic}};}
   }
   async stateCreateOnce(){if(this.read('claimed'))throw fail('این کد نصب قبلاً دریافت شده؛ وضعیت نصب را در دیدار بررسی کنید.',409);this.write('claimed',true);await this.ctx.storage.setAlarm(Date.now()+3600000);}
@@ -63,21 +63,11 @@ export class AppRecord extends DurableObject {
     const keyTenant=validId(firstDeal?.BizDomainId)?firstDeal.BizDomainId.toLowerCase():null;
     if(!keyTenant)throw fail('شناسهٔ کسب‌وکار معتبر نیست.',502);
     if(trustedTenant&&trustedTenant!==keyTenant)throw fail('کلید API دیدار متعلق به کسب‌وکار دیگری است؛ اپ برای این کسب‌وکار تنظیم نشده است.',403,'TENANT_MISMATCH');
-    const result={users:usersList(users),types:typesList(types),bizDomainId:keyTenant,bizTitle:'',count:run.context.entityIds.length,expiresAt:run.expiresAt,contactSearchReady:this.env.APP_KIND==='edit'};
+    const result={users:usersList(users),types:typesList(types),bizDomainId:keyTenant,bizTitle:'',count:run.context.entityIds.length,expiresAt:run.expiresAt};
     this.write('catalog',result);return result;
   }
-  async search(kind,query){
-    if(this.env.APP_KIND!=='edit'||!['person','company'].includes(kind)||typeof query!=='string'||query.trim().length<2||query.length>100)throw fail('حداقل دو حرف از نام را وارد کنید.');
-    const c=await this.catalog();
-    const found=await openApi(this.env,OPEN_API.search,{Keyword:query.trim(),Types:[kind==='person'?'contact':'company']});
-    if(!Array.isArray(found?.List))throw fail('جستجوی مخاطبان انجام نشد.',502);
-    const type=kind==='person'?'contact':'company';
-    const items=found.List.filter(x=>validId(x.Id)&&!x.IsDeleted&&x._tp===type&&String(x.BizdomainId).toLowerCase()===c.bizDomainId).slice(0,30)
-      .map(x=>({id:x.Id,label:x.DisplayName||[x.FirstName,x.LastName].filter(Boolean).join(' ')||x.Title||x.Id,detail:x.MobilePhone||x.WorkPhone||''}));
-    const offered=this.read('offered')||{};for(const item of items)offered[item.id.toLowerCase()]=kind;this.write('offered',offered);return items;
-  }
   async start(input){
-    const c=await this.catalog();const data=validateInput(this.env.APP_KIND,input,c,this.read('offered')||{});
+    const c=await this.catalog();const data=validateInput(this.env.APP_KIND,input,c);
     const existing=this.read('job');if(existing){if(JSON.stringify(existing.input)!==JSON.stringify(data))throw fail('این اجرا قبلاً ثبت شده است.',409);return this.status();}
     this.write('job',{input:data,results:[],total:this.active().context.entityIds.length});return this.status();
   }
@@ -94,16 +84,45 @@ export class AppRecord extends DurableObject {
         for(const id of run.context.entityIds.slice(job.results.length))job.results.push({id,status:'failed',message:'زمان اجرا تمام شد؛ درخواست این معامله ارسال نشد.'});this.write('job',job);return this.status();
       }
       const id=run.context.entityIds[job.results.length];job.working=id;this.write('job',job);
-      let output,writing=false;
+      let output,writing=false,deal,dealSaved=false,contactKey,contactLabel;
       try{
-        const c=await this.catalog();const deal=await openApi(this.env,OPEN_API.dealDetail,{Id:id});
+        const c=await this.catalog();deal=await openApi(this.env,OPEN_API.dealDetail,{Id:id});
         if(deal?.Id?.toLowerCase()!==id||String(deal.BizDomainId).toLowerCase()!==c.bizDomainId)throw fail('معاملهٔ دریافت‌شده معتبر نیست.',502);
         const body=this.env.APP_KIND==='edit'?dealBody(deal,job.input,id):activityBody(id,job.input,deal);
         writing=true;
         const saved=await openApi(this.env,this.env.APP_KIND==='edit'?OPEN_API.saveDeal:OPEN_API.saveActivity,body,{mutation:true});
         if(!validId(saved?.Id)||(this.env.APP_KIND==='edit'&&saved.Id.toLowerCase()!==id))throw fail('پاسخ ثبت قابل تأیید نیست.',502,'WRITE_OUTCOME_UNKNOWN');
+        writing=false;
+        if(this.env.APP_KIND==='edit'){
+          // The deal keeps its person and company; only the owner of the
+          // contacts already linked to it moves to the new owner. A contact
+          // shared by several selected deals is written once.
+          dealSaved=true;job.contacts??={};
+          for(const [flag,field,type,label] of [['includePerson','PersonId','Person','شخص'],['includeCompany','CompanyId','Company','شرکت']]){
+            if(!job.input[flag]||!validId(deal[field]))continue;
+            contactKey=deal[field].toLowerCase();contactLabel=label;
+            if(!job.contacts[contactKey]){
+              const contact=await openApi(this.env,OPEN_API.contactDetail,{Id:deal[field]});
+              const cb=contactBody(contact,job.input.ownerId,deal[field],type);
+              if(String(contact.OwnerId).toLowerCase()!==job.input.ownerId.toLowerCase()){
+                writing=true;
+                const savedContact=await openApi(this.env,OPEN_API.saveContact,cb,{mutation:true});
+                if(savedContact?.Id?.toLowerCase()!==contactKey)throw fail('پاسخ ثبت '+label+' قابل تأیید نیست.',502,'WRITE_OUTCOME_UNKNOWN');
+                writing=false;
+              }
+              job.contacts[contactKey]='done';
+            }
+            contactKey=undefined;
+          }
+        }
         output={id,title:deal.Title||id,status:'success',...(this.env.APP_KIND==='activities'?{activityId:saved.Id}:{})};
-      }catch(e){output={id,status:writing&&(e.code==='WRITE_OUTCOME_UNKNOWN'||!e.status)?'unknown':'failed',message:e.message,code:e.code,traceId:e.traceId};}
+      }catch(e){
+        const unknown=writing&&(e.code==='WRITE_OUTCOME_UNKNOWN'||!e.status);
+        // An uncertain contact write is never repeated for later deals.
+        if(contactKey&&unknown)job.contacts[contactKey]='unknown';
+        const message=dealSaved&&contactLabel?'مسئول معامله تغییر کرد، اما مسئول '+contactLabel+' تغییر نکرد: '+e.message:e.message;
+        output={id,title:deal?.Title||id,status:unknown?'unknown':'failed',message,code:e.code,traceId:e.traceId};
+      }
       job.results.push(output);delete job.working;this.write('job',job);return this.status();
     }finally{this.busy=false;}
   }
@@ -113,7 +132,7 @@ export class AppRecord extends DurableObject {
 async function handle(request,env){
   const url=new URL(request.url),path=url.pathname;
   if(path==='/health')return json({ok:true,app:env.APP_KIND,configured:configured(env),openApiConfigured:Boolean(env.DIDAR_API_KEY&&env.DIDAR_API_BASE_URL)});
-  if(path==='/manifest.json')return json({name:titles[env.APP_KIND],callbackUrl:url.origin+'/install/callback',iframeUrl:url.origin+'/didar/launch',scopes:env.APP_KIND==='edit'?['basicinfo','deals.fullaccess','contacts']:['basicinfo','deals','activities.fullaccess'],extension:{contentType:1,surfaceType:1,location:1}});
+  if(path==='/manifest.json')return json({name:titles[env.APP_KIND],callbackUrl:url.origin+'/install/callback',iframeUrl:url.origin+'/didar/launch',scopes:env.APP_KIND==='edit'?['basicinfo','deals.fullaccess','contacts.fullaccess']:['basicinfo','deals','activities.fullaccess'],extension:{contentType:1,surfaceType:1,location:1}});
   if(path==='/install/start'){
     assertConfigured(env);if(!env.DIDAR_INSTALLATION_URL)throw fail('لینک نصب Developer Hub هنوز تنظیم نشده است.',503);
     const install=new URL(env.DIDAR_INSTALLATION_URL);if(install.origin!=='https://app.didar.me')throw fail('لینک نصب معتبر نیست.',503);
@@ -142,7 +161,7 @@ async function handle(request,env){
     const run=await exchange(env,url.searchParams.get('launchCode'));validateContext(run.context);
     const sid=rand();await call(record(env,'run:'+sid),'open',run);
     const title=titles[env.APP_KIND];
-    return new Response(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${htmlEscape(title)}</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head><body class="embedded"><main class="shell"><div class="badge">دیدار · عملیات گروهی</div><h1>${htmlEscape(title)}</h1><div id="app" aria-live="polite">در حال دریافت اطلاعات…</div></main><div id="bootstrap" hidden data-config="${htmlEscape(scriptJson({sid,kind:env.APP_KIND,title}))}"></div></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8'}});
+    return new Response(`<!doctype html><html lang="fa" dir="rtl"${env.APP_KIND==='edit'?' class="light"':''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${htmlEscape(title)}</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head><body class="embedded kind-${htmlEscape(env.APP_KIND)}"><main class="shell"><div class="badge">دیدار · عملیات گروهی</div><h1>${htmlEscape(title)}</h1><div id="app" aria-live="polite">در حال دریافت اطلاعات…</div></main><div id="bootstrap" hidden data-config="${htmlEscape(scriptJson({sid,kind:env.APP_KIND,title,appId:env.DIDAR_SDK_APP_ID||env.DIDAR_CLIENT_ID}))}"></div></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8'}});
   }
   if(path.startsWith('/api/')){
     if(request.method!=='POST')return json({error:'Method not allowed'},405);
@@ -150,13 +169,12 @@ async function handle(request,env){
     const sid=request.headers.get('x-run-session');if(!sid||! /^[\da-f-]{72}$/i.test(sid))throw fail('اجرای معتبر پیدا نشد.',401);
     const stub=record(env,'run:'+sid),input=await inputJson(request);
     if(path==='/api/bootstrap')return json(await call(stub,'catalog'));
-    if(path==='/api/search')return json(await call(stub,'search',input.kind,input.query));
     if(path==='/api/start')return json(await call(stub,'start',input));
     if(path==='/api/step')return json(await call(stub,'step'));
     if(path==='/api/status')return json(await call(stub,'status'));
     return json({error:'Not found'},404);
   }
-  if(path==='/')return page(titles[env.APP_KIND],env.APP_KIND==='edit'?'مسئول، شخص و شرکت معاملات انتخاب‌شده را در یک مرحله تغییر دهید.':'برای هر معاملهٔ انتخاب‌شده، فعالیتی با عنوان و نوع دلخواه بسازید.',200,[{href:'/install/start',label:'نصب در دیدار'},{href:'https://app.didar.me',label:'بازگشت به دیدار'}]);
+  if(path==='/')return page(titles[env.APP_KIND],env.APP_KIND==='edit'?'مسئول معاملات انتخاب‌شده، و در صورت نیاز مسئول شخص و شرکت آن‌ها را در یک مرحله تغییر دهید.':'برای هر معاملهٔ انتخاب‌شده، فعالیتی با عنوان و نوع دلخواه بسازید.',200,[{href:'/install/start',label:'نصب در دیدار'},{href:'https://app.didar.me',label:'بازگشت به دیدار'}]);
   if(['/app.js','/app.css','/font.woff2','/persian-date.js'].includes(path))return env.ASSETS.fetch(request);
   return json({error:'Not found'},404);
 }
